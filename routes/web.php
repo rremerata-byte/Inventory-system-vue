@@ -7,13 +7,26 @@ use App\Http\Controllers\SaleController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\ActivityLogController;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Http\Request;
+
+
+// CSRF Token Endpoint - Initialize session and return CSRF token (excluded from CSRF verification by being outside middleware group)
+Route::get('/csrf-token', function (Request $request) {
+    return response()->json(['csrf_token' => csrf_token()]);
+})->middleware('web');
+
 
 Route::get('/', function () {
-    return view('welcome');
+    return view('app');
 });
 
+// Vue SPA - Catch-all route (must be last)
+Route::get('/{any}', function () {
+    return view('app');
+})->where('any', '.*')->name('catchall');
+
 // Public dashboard (guests can view it)
-Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+//Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
 // Products
 Route::resource('/products', ProductController::class);
@@ -25,7 +38,9 @@ Route::resource('/sales', SaleController::class);
 Route::middleware('admin')->resource('/categories', CategoryController::class);
 
 // Activity Logs (Admin only)
-Route::middleware('admin')->get('/activity-logs', [ActivityLogController::class, 'index'])->name('activity-logs.index');
+Route::middleware('admin')->get('/activity-logs', function () {
+    return redirect('/logs');
+})->name('activity-logs.index');
 
 // Profile
 Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
@@ -53,11 +68,11 @@ Route::get('/stock_sold', function () {
 Route::get('/daily_sales_report', [SaleController::class, 'dailyReport'])->name('daily_sales_report');
 
 Route::get('/settings', function () {
-    return view('settings');
+    return view('app');
 })->name('settings');
 
 Route::get('/user_log', function () {
-    return redirect()->route('activity-logs.index');
+    return redirect('/logs');
 })->name('user_log');
 
 Route::get('/stock_alert', [DashboardController::class, 'index'])->name('stock_alert');

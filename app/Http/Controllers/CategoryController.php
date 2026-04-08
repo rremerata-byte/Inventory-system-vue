@@ -11,9 +11,14 @@ class CategoryController extends Controller
     /**
      * Display a listing of the resource.
      */
-    public function index()
+    public function index(Request $request)
     {
         $categories = Category::withCount('products')->get();
+        
+        if ($request->wantsJson()) {
+            return response()->json($categories);
+        }
+        
         return view('categories.index', compact('categories'));
     }
 
@@ -44,14 +49,25 @@ class CategoryController extends Controller
             'color_class' => 'badge-success'
         ]);
 
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => 'Category created successfully',
+                'data' => $category
+            ], 201);
+        }
+
         return redirect()->route('categories.index')->with('success', 'Category created successfully!');
     }
 
     /**
      * Show the specified resource.
      */
-    public function show(Category $category)
+    public function show(Category $category, Request $request)
     {
+        if ($request->wantsJson()) {
+            return response()->json($category);
+        }
+        
         return view('categories.show', compact('category'));
     }
 
@@ -82,16 +98,31 @@ class CategoryController extends Controller
             'color_class' => 'badge-info'
         ]);
 
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => 'Category updated successfully',
+                'data' => $category
+            ]);
+        }
+
         return redirect()->route('categories.index')->with('success', 'Category updated successfully!');
     }
 
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(Category $category)
+    public function destroy(Category $category, Request $request)
     {
         if ($category->products()->count() > 0) {
-            return back()->withErrors(['delete' => 'Cannot delete category with existing products.']);
+            $message = 'Cannot delete category with existing products.';
+            
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'message' => $message
+                ], 422);
+            }
+            
+            return back()->withErrors(['delete' => $message]);
         }
 
         $name = $category->name;
@@ -103,6 +134,12 @@ class CategoryController extends Controller
             'details' => "Category '{$name}' deleted",
             'color_class' => 'badge-danger'
         ]);
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => 'Category deleted successfully'
+            ]);
+        }
 
         return redirect()->route('categories.index')->with('success', 'Category deleted successfully!');
     }

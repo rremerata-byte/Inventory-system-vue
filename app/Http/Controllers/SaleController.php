@@ -12,9 +12,26 @@ class SaleController extends Controller
     /**
      * Display a listing of the resource.
      */
-    public function index()
+    public function index(Request $request)
     {
-        $sales = Sale::with(['product', 'user'])->latest('sold_at')->paginate(20);
+        $query = Sale::with(['product', 'user'])->latest('sold_at');
+
+        $dateFrom = $request->get('date_from');
+        $dateTo = $request->get('date_to');
+
+        if ($dateFrom) {
+            $query->where('sold_at', '>=', $dateFrom . ' 00:00:00');
+        }
+
+        if ($dateTo) {
+            $query->where('sold_at', '<=', $dateTo . ' 23:59:59');
+        }
+
+        if ($request->wantsJson()) {
+            return response()->json($query->get());
+        }
+
+        $sales = $query->paginate(20);
         return view('sales.index', compact('sales'));
     }
 
@@ -39,7 +56,6 @@ class SaleController extends Controller
         $validated = $request->validate([
             'product_id' => 'required|exists:products,id',
             'quantity_sold' => 'required|integer|min:1',
-            'unit_cost' => 'required|numeric|min:0',
             'sale_price' => 'required|numeric|min:0',
         ]);
 
@@ -47,10 +63,15 @@ class SaleController extends Controller
 
         // Check stock
         if ($product->stock < $validated['quantity_sold']) {
-            return back()->withErrors(['quantity_sold' => 'Insufficient stock available.'])->withInput();
+            $message = 'Insufficient stock available.';
+            if ($request->wantsJson()) {
+                return response()->json(['message' => $message], 422);
+            }
+            return back()->withErrors(['quantity_sold' => $message])->withInput();
         }
 
         $validated['user_id'] = auth()->id();
+        $validated['quantity'] = $validated['quantity_sold'];
         $validated['revenue'] = $validated['quantity_sold'] * $validated['sale_price'];
         $validated['sold_at'] = now();
 
@@ -67,14 +88,24 @@ class SaleController extends Controller
             'color_class' => 'badge-success'
         ]);
 
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => 'Sale recorded successfully',
+                'data' => $sale->load('product', 'user')
+            ], 201);
+        }
+
         return redirect()->route('sales.index')->with('success', 'Sale recorded successfully!');
     }
 
     /**
      * Display the specified resource.
      */
-    public function show(Sale $sale)
+    public function show(Sale $sale, Request $request)
     {
+        if ($request->wantsJson()) {
+            return response()->json($sale->load('product', 'user'));
+        }
         return view('sales.show', compact('sale'));
     }
 
@@ -98,7 +129,6 @@ class SaleController extends Controller
         $validated = $request->validate([
             'product_id' => 'required|exists:products,id',
             'quantity_sold' => 'required|integer|min:1',
-            'unit_cost' => 'required|numeric|min:0',
             'sale_price' => 'required|numeric|min:0',
         ]);
 
@@ -112,12 +142,17 @@ class SaleController extends Controller
         // Check new stock
         if ($product->stock < $validated['quantity_sold']) {
             $oldProduct->decrement('stock', $oldQuantity);
-            return back()->withErrors(['quantity_sold' => 'Insufficient stock available.'])->withInput();
+            $message = 'Insufficient stock available.';
+            if ($request->wantsJson()) {
+                return response()->json(['message' => $message], 422);
+            }
+            return back()->withErrors(['quantity_sold' => $message])->withInput();
         }
 
         // Deduct new quantity
         $product->decrement('stock', $validated['quantity_sold']);
 
+        $validated['quantity'] = $validated['quantity_sold'];
         $validated['revenue'] = $validated['quantity_sold'] * $validated['sale_price'];
 
         $sale->update($validated);
@@ -130,13 +165,20 @@ class SaleController extends Controller
             'color_class' => 'badge-info'
         ]);
 
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => 'Sale updated successfully',
+                'data' => $sale->load('product', 'user')
+            ]);
+        }
+
         return redirect()->route('sales.index')->with('success', 'Sale updated successfully!');
     }
 
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(Sale $sale)
+    public function destroy(Sale $sale, Request $request)
     {
         $this->authorize('admin');
 
@@ -155,6 +197,12 @@ class SaleController extends Controller
             'details' => "Sale #{$sale->id} deleted, stock restored",
             'color_class' => 'badge-danger'
         ]);
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => 'Sale deleted and stock restored'
+            ]);
+        }
 
         return redirect()->route('sales.index')->with('success', 'Sale deleted and stock restored!');
     }
@@ -216,6 +264,86 @@ class SaleController extends Controller
                 'data' => $chartValues
             ],
             'topProducts' => $topProducts
+        ]);
+    }
+
+    /**
+     * Admin API: daily report (all staff / all sales)
+     */
+    public function dailyReportApi(Request $request)
+    {
+        $this->authorize('admin');
+
+        $dateFrom = $request->get('date_from', now()->format('Y-m-d'));
+        $dateTo = $request->get('date_to', now()->format('Y-m-d'));
+
+        $records = Sale::with(['product', 'user'])
+            ->whereBetween('sold_at', [$dateFrom . ' 00:00:00', $dateTo . ' 23:59:59'])
+            ->orderBy('sold_at', 'desc')
+            ->get();
+
+        $sales = $records->map(function ($sale) {
+            return [
+                'id' => $sale->id,
+                'sold_at' => $sale->sold_at,
+                'product_name' => $sale->product?->name,
+                'quantity_sold' => $sale->quantity_sold,
+                'revenue' => $sale->revenue,
+                'user_name' => $sale->user?->name,
+            ];
+        });
+
+        $meta = [
+            'total_revenue' => $records->sum('revenue'),
+            'total_items' => $records->sum('quantity_sold'),
+            'total_transactions' => $records->count(),
+            'date_from' => $dateFrom,
+            'date_to' => $dateTo,
+        ];
+
+        return response()->json([
+            'data' => $sales,
+            'meta' => $meta,
+        ]);
+    }
+
+    /**
+     * Staff API: daily report (self only, today's sales)
+     */
+    public function userDailyReportApi(Request $request)
+    {
+        $userId = auth()->id();
+        $dateFrom = $request->get('date_from', now()->format('Y-m-d'));
+        $dateTo = $request->get('date_to', now()->format('Y-m-d'));
+
+        $records = Sale::with('product')
+            ->where('user_id', $userId)
+            ->whereBetween('sold_at', [$dateFrom . ' 00:00:00', $dateTo . ' 23:59:59'])
+            ->orderBy('sold_at', 'desc')
+            ->get();
+
+        $sales = $records->map(function ($sale) {
+            return [
+                'id' => $sale->id,
+                'sold_at' => $sale->sold_at,
+                'product_name' => $sale->product?->name,
+                'quantity_sold' => $sale->quantity_sold,
+                'revenue' => $sale->revenue,
+            ];
+        });
+
+        $meta = [
+            'total_revenue' => $records->sum('revenue'),
+            'total_items' => $records->sum('quantity_sold'),
+            'total_transactions' => $records->count(),
+            'date_from' => $dateFrom,
+            'date_to' => $dateTo,
+            'user_id' => $userId,
+        ];
+
+        return response()->json([
+            'data' => $sales,
+            'meta' => $meta,
         ]);
     }
 

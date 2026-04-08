@@ -22,14 +22,24 @@ class AuthenticatedSessionController extends Controller
     /**
      * Handle an incoming authentication request.
      */
-    public function store(LoginRequest $request): RedirectResponse
+    public function store(LoginRequest $request)
     {
         $request->authenticate();
 
         $request->session()->regenerate();
 
-        // Redirect based on user role
         $user = Auth::user();
+        
+        // Return JSON for AJAX requests (Vue SPA)
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => 'Login successful',
+                'user' => $user,
+                'role' => $user->role
+            ]);
+        }
+        
+        // Redirect for traditional form submissions
         if ($user->role === 'admin') {
             return redirect()->intended(route('dashboard', absolute: false));
         } else {
@@ -40,13 +50,17 @@ class AuthenticatedSessionController extends Controller
     /**
      * Destroy an authenticated session.
      */
-    public function destroy(Request $request): RedirectResponse
+    public function destroy(Request $request)
     {
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();
 
         $request->session()->regenerateToken();
+
+        if ($request->wantsJson()) {
+            return response()->json(['message' => 'Logged out successfully']);
+        }
 
         return redirect('/');
     }

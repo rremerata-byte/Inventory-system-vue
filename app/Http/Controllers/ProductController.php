@@ -26,7 +26,13 @@ class ProductController extends Controller
             $query->where('category_id', $request->category);
         }
 
-        $products = $query->paginate(15);
+        $products = $query->orderBy('name')->paginate(15);
+        $products->appends($request->only(['search', 'category']));
+
+        if ($request->wantsJson()) {
+            return response()->json($products);
+        }
+
         $categories = Category::all();
         $view = auth()->user()?->role === 'admin'
             ? 'admin.products.index'
@@ -55,12 +61,12 @@ class ProductController extends Controller
             'unit_cost' => 'required|numeric|min:0',
             'stock' => 'required|integer|min:0',
             'min_stock' => 'required|integer|min:0',
+            'description' => 'nullable|string',
             'category_id' => 'required|exists:categories,id',
         ]);
 
         $product = Product::create($validated);
 
-        // Log activity
         ActivityLog::create([
             'user_id' => auth()->id(),
             'action' => 'Product Created',
@@ -68,14 +74,25 @@ class ProductController extends Controller
             'color_class' => 'badge-success'
         ]);
 
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => 'Product created successfully',
+                'data' => $product->load('category')
+            ], 201);
+        }
+
         return redirect()->route('products.index')->with('success', 'Product created successfully!');
     }
 
     /**
      * Display the specified resource.
      */
-    public function show(Product $product)
+    public function show(Product $product, Request $request)
     {
+        if ($request->wantsJson()) {
+            return response()->json($product->load('category'));
+        }
+
         return view('products.show', compact('product'));
     }
 
@@ -102,13 +119,13 @@ class ProductController extends Controller
             'unit_cost' => 'required|numeric|min:0',
             'stock' => 'required|integer|min:0',
             'min_stock' => 'required|integer|min:0',
+            'description' => 'nullable|string',
             'category_id' => 'required|exists:categories,id',
         ]);
 
         $oldName = $product->name;
         $product->update($validated);
 
-        // Log activity
         ActivityLog::create([
             'user_id' => auth()->id(),
             'action' => 'Product Updated',
@@ -116,20 +133,26 @@ class ProductController extends Controller
             'color_class' => 'badge-info'
         ]);
 
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => 'Product updated successfully',
+                'data' => $product->load('category')
+            ]);
+        }
+
         return redirect()->route('products.index')->with('success', 'Product updated successfully!');
     }
 
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(Product $product)
+    public function destroy(Product $product, Request $request)
     {
         $this->authorize('admin');
 
         $name = $product->name;
         $product->delete();
 
-        // Log activity
         ActivityLog::create([
             'user_id' => auth()->id(),
             'action' => 'Product Deleted',
@@ -137,7 +160,40 @@ class ProductController extends Controller
             'color_class' => 'badge-danger'
         ]);
 
+        if ($request->wantsJson()) {
+            return response()->json(['message' => 'Product deleted successfully']);
+        }
+
         return redirect()->route('products.index')->with('success', 'Product deleted successfully!');
+    }
+
+    /**
+     * Add stock to product (API endpoint)
+     */
+    public function addStock(Request $request)
+    {
+        $this->authorize('admin');
+
+        $validated = $request->validate([
+            'product_id' => 'required|exists:products,id',
+            'quantity' => 'required|integer|min:1',
+        ]);
+
+        $product = Product::findOrFail($validated['product_id']);
+        $product->increment('stock', $validated['quantity']);
+
+        ActivityLog::create([
+            'user_id' => auth()->id(),
+            'action' => 'Stock Added',
+            'details' => "Added {$validated['quantity']} to '{$product->name}'",
+            'color_class' => 'badge-success'
+        ]);
+
+        if ($request->wantsJson()) {
+            return response()->json(['message' => 'Stock updated successfully', 'data' => $product->fresh()]);
+        }
+
+        return redirect()->route('products.index')->with('success', 'Stock updated successfully!');
     }
 
     /**
